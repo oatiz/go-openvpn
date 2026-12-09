@@ -12,20 +12,46 @@ import (
 // ReadPushReply reassembles native OpenVPN push-continuation bundles before
 // interpreting cipher, addressing or authorization. Partial policy is invalid.
 func ReadPushReply(r io.Reader) (string, error) {
+	first, err := ReadControlMessage(r)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(first, proto.PushReplyPrefix) {
+		return first, nil
+	}
+	return assemblePushBundle(first, r, proto.PushReplyPrefix, true)
+}
+
+// ReadPushReloadAll reassembles a post-handshake PUSH_RELOAD_ALL continuation
+// bundle whose first fragment has already been read from r.
+func ReadPushReloadAll(first string, r io.Reader) (string, error) {
+	if !strings.HasPrefix(first, proto.PushReloadAllPrefix) {
+		return "", errors.New("control: invalid PUSH_RELOAD_ALL prefix")
+	}
+	return assemblePushBundle(first, r, proto.PushReloadAllPrefix, false)
+}
+
+func assemblePushBundle(first string, r io.Reader, prefix string, allowAuthFailed bool) (string, error) {
 	var body strings.Builder
 	for fragment := 0; fragment < 4096; fragment++ {
-		msg, err := ReadControlMessage(r)
-		if err != nil {
-			return "", err
-		}
-		if !strings.HasPrefix(msg, proto.PushReplyPrefix) {
-			if fragment == 0 || strings.HasPrefix(msg, "AUTH_FAILED") {
-				return msg, nil
+		var msg string
+		if fragment == 0 {
+			msg = first
+		} else {
+			var err error
+			msg, err = ReadControlMessage(r)
+			if err != nil {
+				return "", err
 			}
-			return "", errors.New("control: unexpected PUSH continuation message")
+			if !strings.HasPrefix(msg, prefix) {
+				if allowAuthFailed && strings.HasPrefix(msg, "AUTH_FAILED") {
+					return msg, nil
+				}
+				return "", errors.New("control: unexpected PUSH continuation message")
+			}
 		}
 		continuation := ""
-		for _, option := range strings.Split(strings.TrimPrefix(msg, proto.PushReplyPrefix), ",") {
+		for _, option := range strings.Split(strings.TrimPrefix(msg, prefix), ",") {
 			fields := strings.Fields(option)
 			if len(fields) > 0 && fields[0] == "push-continuation" {
 				if continuation != "" || len(fields) != 2 || (fields[1] != "1" && fields[1] != "2") {
@@ -48,7 +74,7 @@ func ReadPushReply(r io.Reader) (string, error) {
 		if (fragment == 0 && continuation == "1") || (fragment > 0 && continuation != "1") {
 			return "", errors.New("control: invalid final PUSH continuation")
 		}
-		return proto.PushReplyPrefix + body.String(), nil
+		return prefix + body.String(), nil
 	}
 	return "", errors.New("control: too many PUSH fragments")
 }

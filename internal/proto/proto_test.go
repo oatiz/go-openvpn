@@ -385,3 +385,19 @@ func sliceEqual(a, b []uint32) bool {
 	}
 	return true
 }
+
+func TestParsePushReloadAll(t *testing.T) {
+	pr, err := ParsePushReloadAll("PUSH_RELOAD_ALL,dhcp-option DNS 8.8.8.8,app [addr:192.0.2.1/32][proto:tcp port:443]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Raw != "dhcp-option DNS 8.8.8.8,app [addr:192.0.2.1/32][proto:tcp port:443]" {
+		t.Fatalf("unexpected raw: %q", pr.Raw)
+	}
+	if len(pr.DNS) != 1 || pr.DNS[0].String() != "8.8.8.8" {
+		t.Fatalf("unexpected DNS: %+v", pr.DNS)
+	}
+	if _, err := ParsePushReloadAll("PUSH_REPLY,dhcp-option DNS 8.8.8.8"); err == nil {
+		t.Fatal("expected error for non-PUSH_RELOAD_ALL prefix")
+	}
+}

@@ -35,6 +35,9 @@ type PushReply struct {
 // PushReplyPrefix is the literal token PUSH_REPLY messages start with.
 const PushReplyPrefix = "PUSH_REPLY,"
 
+// PushReloadAllPrefix is the literal token PUSH_RELOAD_ALL messages start with.
+const PushReloadAllPrefix = "PUSH_RELOAD_ALL,"
+
 // ParsePushReply decodes a PUSH_REPLY,... string (without the trailing NUL).
 // The "PUSH_REPLY," prefix is required.
 func ParsePushReply(s string) (PushReply, error) {
@@ -45,7 +48,23 @@ func ParsePushReply(s string) (PushReply, error) {
 		}
 		return PushReply{}, fmt.Errorf("proto: not a PUSH_REPLY message: got %q", preview)
 	}
-	body := s[len(PushReplyPrefix):]
+	return parsePushOptions("PUSH_REPLY", s[len(PushReplyPrefix):])
+}
+
+// ParsePushReloadAll decodes a PUSH_RELOAD_ALL,... string (without the trailing NUL).
+// The "PUSH_RELOAD_ALL," prefix is required.
+func ParsePushReloadAll(s string) (PushReply, error) {
+	if !strings.HasPrefix(s, PushReloadAllPrefix) {
+		preview := s
+		if len(preview) > 80 {
+			preview = preview[:80] + "..."
+		}
+		return PushReply{}, fmt.Errorf("proto: not a PUSH_RELOAD_ALL message: got %q", preview)
+	}
+	return parsePushOptions("PUSH_RELOAD_ALL", s[len(PushReloadAllPrefix):])
+}
+
+func parsePushOptions(kind, body string) (PushReply, error) {
 	pr := PushReply{Raw: body, Topology: "net30"}
 
 	for opt := range strings.SplitSeq(body, ",") {
@@ -54,7 +73,7 @@ func ParsePushReply(s string) (PushReply, error) {
 			continue
 		}
 		if err := pr.applyOption(opt); err != nil {
-			return PushReply{}, fmt.Errorf("proto: PUSH_REPLY %q: %w", opt, err)
+			return PushReply{}, fmt.Errorf("proto: %s %q: %w", kind, opt, err)
 		}
 	}
 	return pr, nil

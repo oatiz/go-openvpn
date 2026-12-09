@@ -56,6 +56,11 @@ type IngressHandler func(ip []byte)
 type Config struct {
 	// RestartOnPush fails closed on post-handshake policy/configuration updates.
 	RestartOnPush bool
+	// OnPushReload, when non-nil, handles post-handshake PUSH_RELOAD_ALL
+	// bundles in place after reassembly and parsing without closing the
+	// session. Any reassembly, parse, or callback error closes the session
+	// fail-closed with a *RestartError.
+	OnPushReload func(proto.PushReply) error
 	Network       string // "udp" | "tcp"
 	RemoteAddr    string // host:port
 
@@ -919,7 +924,28 @@ func (s *Session) controlChannelReader(conn *tls.Conn) {
 			return
 		}
 		switch {
-		case s.cfg.RestartOnPush && (msg == "PUSH_REPLY" || strings.HasPrefix(msg, "PUSH_REPLY,") || msg == "PUSH_UPDATE" || strings.HasPrefix(msg, "PUSH_UPDATE,")):
+		case s.cfg.OnPushReload != nil && isPushReloadAll(msg):
+			bundle, err := control.ReadPushReloadAll(msg, br)
+			if err != nil {
+				s.failCurrentControlReload(conn, "invalid push reload")
+				return
+			}
+			pr, err := proto.ParsePushReloadAll(bundle)
+			if err != nil {
+				s.failCurrentControlReload(conn, "invalid push reload")
+				return
+			}
+			s.tlsMu.Lock()
+			current := s.tlsConn == conn && !s.closed.Load()
+			s.tlsMu.Unlock()
+			if !current {
+				return
+			}
+			if err := s.cfg.OnPushReload(pr); err != nil {
+				s.failCurrentControlReload(conn, "policy reload failed")
+				return
+			}
+		case s.cfg.RestartOnPush && isPushPolicyUpdate(msg):
 			// Rebuild the full policy before accepting any further traffic.
 			s.setCloseErr(&RestartError{Reason: "server policy update"})
 			s.closeAsync("server policy update")
@@ -956,6 +982,33 @@ func (s *Session) controlChannelReader(conn *tls.Conn) {
 		default:
 			s.log.Debug("ignoring unknown control message", "msg", msg)
 		}
+	}
+}
+
+func isPushPolicyUpdate(msg string) bool {
+	for _, prefix := range []string{"PUSH_REPLY", "PUSH_UPDATE", "PUSH_RELOAD_ALL"} {
+		if msg == prefix || strings.HasPrefix(msg, prefix+",") || strings.HasPrefix(msg, prefix+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+func isPushReloadAll(msg string) bool {
+	return msg == "PUSH_RELOAD_ALL" ||
+		strings.HasPrefix(msg, "PUSH_RELOAD_ALL,") ||
+		strings.HasPrefix(msg, "PUSH_RELOAD_ALL ")
+}
+
+func (s *Session) failCurrentControlReload(conn *tls.Conn, reason string) {
+	s.tlsMu.Lock()
+	current := s.tlsConn == conn && !s.closed.Load()
+	if current {
+		s.setCloseErr(&RestartError{Reason: reason})
+	}
+	s.tlsMu.Unlock()
+	if current {
+		s.closeAsync(reason)
 	}
 }
 

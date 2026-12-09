@@ -47,10 +47,13 @@ Production delta:
     during rekey. Add an independent Python HMAC golden and memory AEAD echo
     coverage for PRF; EKM test peers now explicitly advertise their policy.
 11. Expose current-session completion/cause for an application-owned supervisor
-    with AutoReconnect disabled. Add opt-in RestartOnPush: post-handshake
-    PUSH_REPLY/PUSH_UPDATE and loss of the active control stream close the
-    session, forcing authorization revocation before a fresh full handshake.
-    Old TLS readers closed during rekey are excluded from this restart rule.
+    with AutoReconnect disabled. Add opt-in RestartOnPush and OnPushReload:
+    when OnPushReload is set, post-handshake PUSH_RELOAD_ALL continuation
+    bundles are reassembled, parsed, and handed to OnPushReload in place
+    without closing the tunnel, failing closed on any reassembly, parse, or
+    callback error; post-handshake PUSH_REPLY/PUSH_UPDATE, unhandled
+    PUSH_RELOAD_ALL, and loss of the active control stream close the session
+    under RestartOnPush. Old TLS readers closed during rekey are excluded.
 
 `raw_push_test.go` verifies that an unknown `app` option survives the internal
 parser, public conversion and reconnect callback dispatch. Additional tests
